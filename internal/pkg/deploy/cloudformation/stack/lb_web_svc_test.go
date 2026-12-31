@@ -496,6 +496,71 @@ Outputs:
 	})
 }
 
+func TestLoadBalancedWebService_Template_SidecarImageQuoted(t *testing.T) {
+	t.Cleanup(func() {
+		fs = realEmbedFS
+	})
+	fs = realEmbedFS
+
+	// GIVEN a sidecar whose image was built and pushed without a git commit tag,
+	// so the pushed image is referred to by digest and the rendered URI begins with "@".
+	mft := manifest.NewLoadBalancedWebService(&manifest.LoadBalancedWebServiceProps{
+		WorkloadProps: &manifest.WorkloadProps{
+			Name:       "backend-pr-test",
+			Dockerfile: "backend-pr-test/Dockerfile",
+		},
+		Path: "/",
+		Port: 80,
+	})
+	mft.Sidecars = map[string]*manifest.SidecarConfig{
+		"nginx": {
+			Port: aws.String("80"),
+			Image: manifest.Union[*string, manifest.ImageLocationOrBuild]{
+				Advanced: manifest.ImageLocationOrBuild{
+					Build: manifest.BuildArgsOrString{
+						BuildString: aws.String("Dockerfile-nginx"),
+					},
+				},
+			},
+		},
+	}
+
+	lbws, err := NewLoadBalancedWebService(LoadBalancedWebServiceConfig{
+		App: &config.Application{
+			Name: "api",
+		},
+		EnvManifest: &manifest.Environment{
+			Workload: manifest.Workload{
+				Name: aws.String("dev"),
+			},
+		},
+		ArtifactBucketName: "mockBucket",
+		Manifest:           mft,
+		RuntimeConfig: RuntimeConfig{
+			PushedImages: map[string]ECRImage{
+				"backend-pr-test": {
+					ImageTag:          "abcdef1",
+					MainContainerName: "backend-pr-test",
+					ContainerName:     "backend-pr-test",
+				},
+				"nginx": {
+					Digest:            "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+					MainContainerName: "backend-pr-test",
+					ContainerName:     "nginx",
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	// WHEN
+	out, err := lbws.Template()
+
+	// THEN
+	require.NoError(t, err)
+	require.Contains(t, out, `Image: "@sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1"`)
+}
+
 func TestLoadBalancedWebService_Parameters(t *testing.T) {
 	baseProps := &manifest.LoadBalancedWebServiceProps{
 		WorkloadProps: &manifest.WorkloadProps{
